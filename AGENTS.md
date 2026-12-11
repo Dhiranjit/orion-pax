@@ -22,10 +22,11 @@
 
 - **Desktop Shell:** Tauri v2 (Rust, edition 2024) — `src-tauri/`
 - **Visual HUD:** React 19, TypeScript, Three.js (WebGL PBR), Vite 8 (`npm`) — `src/`
-- **AI Engine & Backend:** Python 3.12 (`uv`) — `backend/` (runs natively on host for LLM, voice, and future terminal/browser/OS tools)
-- **LLM & Voice:** *TBD*
+- **AI Engine & Backend:** Python 3.12 (`uv`), FastAPI, `google-genai` — `backend/` (runs natively on host on `127.0.0.1:8765` for LLM, voice, and future terminal/browser/OS tools)
+- **LLM & Voice:** Vertex AI Gemini Live API (`gemini-3.8-live`, `asia-south1`, native audio streaming over WebSockets)
 
 **Commands:**
+
 - `npm run tauri dev` — run Tauri desktop app with hot reload (`http://localhost:1420`)
 - `npm run dev` — run frontend only in browser
 - `npm run build` — TypeScript check (`tsc`) and Vite build
@@ -33,11 +34,13 @@
 - `cd backend && uv add <pkg>` — add Python dependencies
 - `cd backend && uv run main.py` — run backend entrypoint
 
-## Directory Structure
+## Directory Structure (High level overview)
 
 ```text
 orion-pax/
 ├── AGENTS.md
+├── docs/                   # Architecture and protocol docs
+│   └── live-voice-architecture.md
 ├── index.html
 ├── package.json
 ├── vite.config.ts
@@ -47,6 +50,9 @@ orion-pax/
 │   ├── main.tsx
 │   ├── App.tsx
 │   ├── App.css
+│   ├── components/         # OrbitalCore, CommandBar
+│   ├── engine/             # cybertronScene, soundEngine, audioInput, audioPlayer, orionSession
+│   ├── types/              # HUD & link state types
 │   └── assets/
 ├── src-tauri/              # Tauri v2 Rust desktop shell
 │   ├── Cargo.toml
@@ -58,5 +64,7 @@ orion-pax/
 └── backend/                # Python 3.12 (uv) AI engine
     ├── pyproject.toml
     ├── .python-version
-    └── main.py
+    ├── config.py           # .env settings & system prompt
+    ├── live_session.py     # Vertex AI Gemini Live WebSocket bridge
+    └── main.py             # FastAPI server (/health, /ws/session)
 ```

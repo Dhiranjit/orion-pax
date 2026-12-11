@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CoreState } from '../types/hud';
+import type { CoreState, LinkStatus } from '../types/hud';
 
 interface CommandBarProps {
   coreState: CoreState;
+  linkStatus: LinkStatus;
   audioActive: boolean;
-  audioModeLabel: string;
   sfxEnabled: boolean;
+  userCaption: string;
+  assistantCaption: string;
+  linkError: string | null;
   onSubmitPrompt: (prompt: string) => void;
   onSelectState: (state: CoreState) => void;
   onTriggerRipple: () => void;
@@ -15,6 +18,13 @@ interface CommandBarProps {
   onToggleAudio: () => void;
   onToggleSfx: () => void;
 }
+
+const LINK_LABELS: Record<LinkStatus, string> = {
+  disconnected: 'Neural link standby',
+  connecting: 'Connecting to Orion backend…',
+  connected: 'Neural link online (Gemini Live)',
+  error: 'Neural link offline',
+};
 
 const STATE_BUTTONS: { id: CoreState; label: string }[] = [
   { id: 'idle', label: 'IDLE' },
@@ -26,9 +36,12 @@ const STATE_BUTTONS: { id: CoreState; label: string }[] = [
 
 export function CommandBar({
   coreState,
+  linkStatus,
   audioActive,
-  audioModeLabel,
   sfxEnabled,
+  userCaption,
+  assistantCaption,
+  linkError,
   onSubmitPrompt,
   onSelectState,
   onTriggerRipple,
@@ -84,8 +97,28 @@ export function CommandBar({
     onSubmitPrompt(cmd);
   };
 
+  const hasCaptions = Boolean(linkError || userCaption || assistantCaption);
+
   return (
     <div className="command-dock">
+      {hasCaptions && (
+        <div className="caption-strip" role="status" aria-live="polite">
+          {linkError && <div className="caption-error">ERR // {linkError}</div>}
+          {userCaption && (
+            <div className="caption-line caption-line--user">
+              <span className="caption-tag">YOU</span>
+              <span className="caption-text">{userCaption}</span>
+            </div>
+          )}
+          {assistantCaption && (
+            <div className="caption-line caption-line--assistant">
+              <span className="caption-tag">ORION</span>
+              <span className="caption-text">{assistantCaption}</span>
+            </div>
+          )}
+        </div>
+      )}
+
       {showSysTray && (
         <div className="core-tray" role="region" aria-label="Core Controls">
           <div className="tray-group">
@@ -154,6 +187,11 @@ export function CommandBar({
       )}
 
       <form className="command-bar" onSubmit={handleSubmit}>
+        <span
+          className={`link-dot link-dot--${linkStatus}`}
+          title={LINK_LABELS[linkStatus]}
+          aria-label={LINK_LABELS[linkStatus]}
+        />
         <span className="command-chevron" aria-hidden="true">
           &gt;
         </span>
@@ -193,14 +231,16 @@ export function CommandBar({
           <button
             type="button"
             className={`cmd-pill ${audioActive ? 'is-active' : ''}`}
+            aria-pressed={audioActive}
             onClick={onToggleAudio}
-            title={`Toggle Mic Reactivity (${audioModeLabel})`}
+            title={audioActive ? 'Mute live microphone' : 'Start live voice session'}
           >
             [AUDIO]
           </button>
           <button
             type="button"
             className={`cmd-pill ${sfxEnabled ? 'is-active' : ''}`}
+            aria-pressed={sfxEnabled}
             onClick={onToggleSfx}
             title="Toggle Procedural Cybertronian SFX"
           >

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CybertronSceneEngine } from '../engine/cybertronScene';
-import type { CoreState, CoreTelemetry } from '../types/hud';
+import type { CoreState, CoreTelemetry, LinkStatus } from '../types/hud';
 
 export interface OrbitalCoreHandle {
   ripple: () => void;
@@ -11,6 +11,7 @@ export interface OrbitalCoreHandle {
 
 interface OrbitalCoreProps {
   coreState: CoreState;
+  linkStatus: LinkStatus;
   telemetry: CoreTelemetry | null;
   audioLevelRef: React.RefObject<number>;
   engineHandleRef: React.RefObject<OrbitalCoreHandle | null>;
@@ -23,6 +24,7 @@ interface OrbitalCoreProps {
 
 export function OrbitalCore({
   coreState,
+  linkStatus,
   telemetry,
   audioLevelRef,
   engineHandleRef,
@@ -210,6 +212,14 @@ export function OrbitalCore({
 
   const azimuthDeg = (telemetry?.azimuthDeg ?? 142.8).toFixed(1);
   const statusLabel = telemetry?.statusLabel ?? 'WAITING_FOR_PROMPT';
+  const linkLabel =
+    linkStatus === 'connected'
+      ? 'ONLINE'
+      : linkStatus === 'connecting'
+        ? 'SYNCING'
+        : linkStatus === 'error'
+          ? 'OFFLINE'
+          : 'STANDBY';
 
   return (
     <>
@@ -242,7 +252,7 @@ export function OrbitalCore({
         <div ref={brBoxRef} className="callout-plate callout-plate--left">
           <div className="callout-heading">SYS_STATE: {statusLabel}</div>
           <div className="callout-sub">AZIMUTH: {azimuthDeg}°</div>
-          <div className="callout-sub">CYBERTRONIAN_LINK: SYNCED</div>
+          <div className="callout-sub">NEURAL_LINK: {linkLabel}</div>
         </div>
       </div>
     </>

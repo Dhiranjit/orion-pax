@@ -2,45 +2,172 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CommandBar } from './components/CommandBar';
 import { OrbitalCore, type OrbitalCoreHandle } from './components/OrbitalCore';
-import { MicAnalyser, type AudioInputMode } from './engine/micAnalyser';
+import { AudioInput } from './engine/audioInput';
+import { AudioPlayer } from './engine/audioPlayer';
+import { OrionSession } from './engine/orionSession';
 import { soundEngine } from './engine/soundEngine';
-import type { CoreState, CoreTelemetry } from './types/hud';
+import type { CoreState, CoreTelemetry, LinkStatus } from './types/hud';
 import './App.css';
+
+const CAPTION_IDLE_CLEAR_MS = 8000;
 
 function App() {
   const [coreState, setCoreState] = useState<CoreState>('idle');
   const [audioActive, setAudioActive] = useState(false);
-  const [audioMode, setAudioMode] = useState<AudioInputMode>('simulated');
   const [sfxEnabled, setSfxEnabled] = useState(false);
   const [telemetry, setTelemetry] = useState<CoreTelemetry | null>(null);
+  const [linkStatus, setLinkStatus] = useState<LinkStatus>('disconnected');
+  const [userCaption, setUserCaption] = useState('');
+  const [assistantCaption, setAssistantCaption] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   const audioLevelRef = useRef(0);
   const engineHandleRef = useRef<OrbitalCoreHandle | null>(null);
-  const micRef = useRef<MicAnalyser | null>(null);
-  const promptTimersRef = useRef<number[]>([]);
+  const audioInputRef = useRef<AudioInput | null>(null);
+  const audioPlayerRef = useRef<AudioPlayer | null>(null);
+  const sessionRef = useRef<OrionSession | null>(null);
 
-  const clearPromptTimers = useCallback(() => {
-    for (const id of promptTimersRef.current) {
-      window.clearTimeout(id);
+  const audioActiveRef = useRef(false);
+  const turnFinishedRef = useRef(true);
+  const spokeInTurnRef = useRef(false);
+  const userCaptionDoneRef = useRef(true);
+  const assistantCaptionDoneRef = useRef(true);
+  const captionTimerRef = useRef<number | null>(null);
+
+  const clearCaptionTimer = useCallback(() => {
+    if (captionTimerRef.current !== null) {
+      window.clearTimeout(captionTimerRef.current);
+      captionTimerRef.current = null;
     }
-    promptTimersRef.current = [];
   }, []);
 
+  const scheduleCaptionClear = useCallback(() => {
+    clearCaptionTimer();
+    captionTimerRef.current = window.setTimeout(() => {
+      setUserCaption('');
+      setAssistantCaption('');
+      userCaptionDoneRef.current = true;
+      assistantCaptionDoneRef.current = true;
+    }, CAPTION_IDLE_CLEAR_MS);
+  }, [clearCaptionTimer]);
+
+  const stopMic = useCallback((notifyEnd: boolean) => {
+    if (audioInputRef.current) {
+      audioInputRef.current.stop();
+      audioInputRef.current = null;
+    }
+    if (audioActiveRef.current) {
+      audioActiveRef.current = false;
+      setAudioActive(false);
+      if (notifyEnd) {
+        sessionRef.current?.sendAudioEnd();
+      }
+    }
+  }, []);
+
+  // Initialize shared AudioPlayer and OrionSession once
+  useEffect(() => {
+    const player = new AudioPlayer(() => {
+      if (turnFinishedRef.current) {
+        spokeInTurnRef.current = false;
+        setCoreState(audioActiveRef.current ? 'listening' : 'idle');
+        scheduleCaptionClear();
+      }
+    });
+    audioPlayerRef.current = player;
+
+    const session = new OrionSession({
+      onStatusChange: (status) => {
+        setLinkStatus(status);
+        if (status === 'connected') {
+          setLinkError(null);
+        }
+      },
+      onAudioChunk: (pcm24k) => {
+        clearCaptionTimer();
+        if (!spokeInTurnRef.current) {
+          spokeInTurnRef.current = true;
+          turnFinishedRef.current = false;
+          setCoreState('speaking');
+          soundEngine.playPulse();
+        }
+        player.enqueue(pcm24k);
+      },
+      onTranscript: (role, text, finished) => {
+        clearCaptionTimer();
+        if (role === 'user') {
+          if (userCaptionDoneRef.current) {
+            setUserCaption(text.trimStart());
+            setAssistantCaption('');
+            assistantCaptionDoneRef.current = true;
+            userCaptionDoneRef.current = false;
+          } else {
+            setUserCaption((prev) => prev + text);
+          }
+          if (finished) {
+            userCaptionDoneRef.current = true;
+          }
+        } else {
+          if (assistantCaptionDoneRef.current) {
+            setAssistantCaption(text.trimStart());
+            assistantCaptionDoneRef.current = false;
+          } else {
+            setAssistantCaption((prev) => prev + text);
+          }
+          if (finished) {
+            assistantCaptionDoneRef.current = true;
+          }
+        }
+      },
+      onTurnComplete: () => {
+        turnFinishedRef.current = true;
+        userCaptionDoneRef.current = true;
+        assistantCaptionDoneRef.current = true;
+        if (!player.isPlaying()) {
+          spokeInTurnRef.current = false;
+          setCoreState(audioActiveRef.current ? 'listening' : 'idle');
+          scheduleCaptionClear();
+        }
+      },
+      onInterrupted: () => {
+        player.flush();
+        turnFinishedRef.current = true;
+        spokeInTurnRef.current = false;
+        assistantCaptionDoneRef.current = true;
+        setCoreState(audioActiveRef.current ? 'listening' : 'idle');
+      },
+      onError: (message) => {
+        setLinkError(message);
+        player.flush();
+        turnFinishedRef.current = true;
+        spokeInTurnRef.current = false;
+        setCoreState(audioActiveRef.current ? 'listening' : 'idle');
+      },
+    });
+    sessionRef.current = session;
+
+    return () => {
+      clearCaptionTimer();
+      stopMic(false);
+      session.disconnect();
+      player.dispose();
+      sessionRef.current = null;
+      audioPlayerRef.current = null;
+    };
+  }, [clearCaptionTimer, scheduleCaptionClear, stopMic]);
+
+  // Real-time audio amplitude loop driving OrbitalCore for both Orion's voice and user's mic
   useEffect(() => {
     let rafId = 0;
-    let last = performance.now();
 
-    const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
+    const tick = () => {
+      const player = audioPlayerRef.current;
+      const mic = audioInputRef.current;
 
-      if (audioActive && micRef.current) {
-        audioLevelRef.current = micRef.current.sample(dt);
-      } else if (coreState === 'speaking') {
-        const t = now * 0.001;
-        const cadence = Math.max(0, Math.sin(t * 7.8) * 0.55 + Math.sin(t * 14.3) * 0.35);
-        const envelope = 0.45 + 0.55 * Math.sin(t * 2.4);
-        audioLevelRef.current = Math.min(0.95, cadence * envelope + 0.12);
+      if (player && player.isPlaying()) {
+        audioLevelRef.current = player.sampleLevel();
+      } else if (audioActiveRef.current && mic) {
+        audioLevelRef.current = mic.sampleLevel();
       } else {
         audioLevelRef.current *= 0.85;
       }
@@ -50,7 +177,7 @@ function App() {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [audioActive, coreState]);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = async (e: KeyboardEvent) => {
@@ -69,32 +196,40 @@ function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  useEffect(() => {
-    return () => {
-      clearPromptTimers();
-      micRef.current?.stop();
-    };
-  }, [clearPromptTimers]);
-
   const handleToggleAudio = useCallback(async () => {
-    clearPromptTimers();
-    if (audioActive) {
-      micRef.current?.stop();
-      micRef.current = null;
-      setAudioActive(false);
-      setCoreState('idle');
+    if (audioActiveRef.current) {
+      stopMic(true);
+      if (!audioPlayerRef.current?.isPlaying()) {
+        setCoreState('idle');
+      }
       soundEngine.playStateShift();
       return;
     }
 
-    const mic = new MicAnalyser();
-    micRef.current = mic;
-    const mode = await mic.start();
-    setAudioMode(mode);
-    setAudioActive(true);
-    setCoreState('listening');
-    soundEngine.playStateShift();
-  }, [audioActive, clearPromptTimers]);
+    setLinkError(null);
+    try {
+      await audioPlayerRef.current?.unlock();
+      await sessionRef.current?.connect();
+
+      const mic = new AudioInput();
+      audioInputRef.current = mic;
+      await mic.start((pcm16k) => {
+        sessionRef.current?.sendAudio(pcm16k);
+      });
+
+      audioActiveRef.current = true;
+      setAudioActive(true);
+      if (!audioPlayerRef.current?.isPlaying()) {
+        setCoreState('listening');
+      }
+      soundEngine.playStateShift();
+    } catch (err) {
+      stopMic(false);
+      const message = err instanceof Error ? err.message : 'Unable to start audio session.';
+      setLinkError(message);
+      setCoreState('idle');
+    }
+  }, [stopMic]);
 
   const handleToggleSfx = useCallback(() => {
     setSfxEnabled((prev) => {
@@ -106,11 +241,8 @@ function App() {
 
   const handleSelectState = useCallback(
     (next: CoreState) => {
-      clearPromptTimers();
-      if (audioActive && next !== 'listening') {
-        micRef.current?.stop();
-        micRef.current = null;
-        setAudioActive(false);
+      if (audioActiveRef.current && next !== 'listening') {
+        stopMic(true);
       }
       if (next === 'transform') {
         setCoreState('transform');
@@ -120,29 +252,18 @@ function App() {
       setCoreState(next);
       soundEngine.playStateShift();
     },
-    [audioActive, clearPromptTimers],
+    [stopMic],
   );
 
   const handleTriggerTransform = useCallback(() => {
-    clearPromptTimers();
-    if (audioActive) {
-      micRef.current?.stop();
-      micRef.current = null;
-      setAudioActive(false);
-    }
+    stopMic(true);
+    audioPlayerRef.current?.flush();
     setCoreState('transform');
     engineHandleRef.current?.transform();
-  }, [audioActive, clearPromptTimers]);
+  }, [stopMic]);
 
   const handleSubmitPrompt = useCallback(
-    (prompt: string) => {
-      clearPromptTimers();
-      if (audioActive) {
-        micRef.current?.stop();
-        micRef.current = null;
-        setAudioActive(false);
-      }
-
+    async (prompt: string) => {
       const lower = prompt.toLowerCase();
       if (lower === '/transform' || lower === 'transform') {
         handleTriggerTransform();
@@ -153,43 +274,59 @@ function App() {
         return;
       }
 
+      clearCaptionTimer();
+      setLinkError(null);
+      setUserCaption(prompt);
+      setAssistantCaption('');
+      userCaptionDoneRef.current = true;
+      assistantCaptionDoneRef.current = true;
+
+      audioPlayerRef.current?.flush();
+      spokeInTurnRef.current = false;
+      turnFinishedRef.current = false;
       setCoreState('thinking');
       soundEngine.playStateShift();
 
-      const t1 = window.setTimeout(() => {
-        setCoreState('speaking');
-        soundEngine.playPulse();
-      }, 1450);
-
-      const t2 = window.setTimeout(() => {
-        setCoreState('idle');
-      }, 3900);
-
-      promptTimersRef.current = [t1, t2];
+      try {
+        await audioPlayerRef.current?.unlock();
+        await sessionRef.current?.connect();
+        sessionRef.current?.sendText(prompt);
+      } catch (err) {
+        turnFinishedRef.current = true;
+        const message = err instanceof Error ? err.message : 'Failed to send prompt.';
+        setLinkError(message);
+        setCoreState(audioActiveRef.current ? 'listening' : 'idle');
+      }
     },
-    [audioActive, clearPromptTimers, handleTriggerTransform],
+    [clearCaptionTimer, handleTriggerTransform],
   );
 
   return (
     <div className="hud-root">
       <OrbitalCore
         coreState={coreState}
+        linkStatus={linkStatus}
         telemetry={telemetry}
         audioLevelRef={audioLevelRef}
         engineHandleRef={engineHandleRef}
         onServoTick={() => soundEngine.playServoTick()}
         onPulse={() => soundEngine.playPulse()}
         onTransform={() => soundEngine.playTransform()}
-        onTransformComplete={() => setCoreState('idle')}
+        onTransformComplete={() =>
+          setCoreState(audioActiveRef.current ? 'listening' : 'idle')
+        }
         onTelemetry={setTelemetry}
       />
 
       <div className="hud-overlay">
         <CommandBar
           coreState={coreState}
+          linkStatus={linkStatus}
           audioActive={audioActive}
-          audioModeLabel={audioMode}
           sfxEnabled={sfxEnabled}
+          userCaption={userCaption}
+          assistantCaption={assistantCaption}
+          linkError={linkError}
           onSubmitPrompt={handleSubmitPrompt}
           onSelectState={handleSelectState}
           onTriggerRipple={() => engineHandleRef.current?.ripple()}
