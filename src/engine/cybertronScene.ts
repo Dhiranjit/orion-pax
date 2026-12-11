@@ -28,11 +28,18 @@ const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 
 // Semantic gimbal orientations:
+// - Startup: Left 3/4 (~-48°) reveal -> overdrive ignition -> mechanical lock to Front View
 // - Default / Listening / Speaking: Front view with subtle ±14° anticlockwise orbit
 // - Side-Profile Cutaway: ±72° (alternating L/R) for periodic idle calibration & /transform
 // - Thinking / Tasks: Left 3/4 (~-40°) high-drive pulse angle (leaves right side clear for HUD cards)
 const REST_YAW = 0;
 const REST_PITCH = 0;
+const STARTUP_YAW = -0.84; // ~-48.1° left 3/4 coaxial reveal on boot
+const STARTUP_PITCH = 0.14; // ~+8.0° pitch matching thinking depth
+const STARTUP_IGNITE_AT = 0.42; // brief reveal before overdrive ignition surge
+const STARTUP_PULSE_2_AT = 1.22; // second overdrive heartbeat mid-hold
+const STARTUP_LOCK_START = 2.02; // hold overdrive surge (~1.6s), then sweep to Front View
+const STARTUP_DURATION = 3.25;
 const IDLE_ORBIT_YAW = 0.24; // ~13.8° horizontal tilt (matches ~15° max with parallax)
 const IDLE_ORBIT_PITCH = 0.19; // ~10.9° vertical tilt (subtle default orbit)
 const SIDE_SCAN_YAW = 1.26; // ~72.2° coaxial side-profile cutaway
@@ -280,6 +287,13 @@ export class CybertronSceneEngine {
   private nextAutoPulse = 3.2;
   private telemetryTimer = 0;
 
+  // Startup sequence (Left 3/4 reveal -> overdrive ignition -> lock to Front View)
+  private startupActive = false;
+  private startupTimer = 0;
+  private startupIgnited = false;
+  private startupPulsed2 = false;
+  private startupLocking = false;
+
   // Transform choreography
   private transformActive = false;
   private transformTimer = 0;
@@ -425,6 +439,23 @@ export class CybertronSceneEngine {
     this.setupLighting();
     this.buildAssembly();
     this.buildSparksAndDust();
+
+    // Begin with Left 3/4 wake-up -> overdrive ignition -> lock to Front View
+    if (!this.reducedMotion) {
+      this.startupActive = true;
+      this.yawSpring.value = STARTUP_YAW;
+      this.yawSpring.target = STARTUP_YAW;
+      this.pitchSpring.value = STARTUP_PITCH;
+      this.pitchSpring.target = STARTUP_PITCH;
+      this.spreadSpring.value = 1.28;
+      this.spreadSpring.target = 1.28;
+      this.energySpring.value = 0.72;
+      this.energySpring.target = 1.05;
+      this.apertureSpring.value = 0.14;
+      this.apertureSpring.target = 0.34;
+      this.pitchGroup.rotation.x = STARTUP_PITCH;
+      this.yawGroup.rotation.y = STARTUP_YAW;
+    }
   }
 
   private setupLighting(): void {
@@ -1534,6 +1565,22 @@ export class CybertronSceneEngine {
     this.bloomPass.setSize(this.width, this.height);
   }
 
+  private cancelStartup(): void {
+    if (!this.startupActive) return;
+    this.startupActive = false;
+    this.startupIgnited = false;
+    this.startupPulsed2 = false;
+    this.startupLocking = false;
+    this.rollSpring.target = 0;
+    if (this.state === 'idle') {
+      this.spreadSpring.target = this.userSpread;
+      this.scaleOpenSpring.target = 0;
+      this.scaleFlareSpring.target = 0;
+      this.apertureSpring.target = 0.24;
+      this.energySpring.target = 1.0;
+    }
+  }
+
   private cancelSideScan(): void {
     this.sideScanActive = false;
     this.sideScanTimer = 0;
@@ -1548,6 +1595,7 @@ export class CybertronSceneEngine {
       return;
     }
     if (this.state === next && !this.transformActive) return;
+    this.cancelStartup();
     this.cancelSideScan();
     this.transformActive = false;
     this.state = next;
@@ -1603,6 +1651,7 @@ export class CybertronSceneEngine {
   }
 
   startDrag(): void {
+    this.cancelStartup();
     this.cancelSideScan();
     this.isDragging = true;
   }
@@ -1625,6 +1674,7 @@ export class CybertronSceneEngine {
   }
 
   resetView(): void {
+    this.cancelStartup();
     this.cancelSideScan();
     this.dragYawOffset = 0;
     this.dragPitchOffset = 0;
@@ -1640,6 +1690,7 @@ export class CybertronSceneEngine {
    * Sends twin counter-travelling overlapping-scale cascade waves around the Cybertronian rim.
    */
   triggerRipple(): void {
+    this.cancelStartup();
     this.cancelSideScan();
     const startAngle = Math.random() * TAU;
     this.spawnScaleWave(startAngle, 1.35, true);
@@ -1651,6 +1702,7 @@ export class CybertronSceneEngine {
   }
 
   triggerPulse(): void {
+    this.cancelStartup();
     this.cancelSideScan();
     this.recoilSpring.velocity += 4.2;
     this.scaleOpenSpring.velocity += 3.2;
@@ -1666,6 +1718,7 @@ export class CybertronSceneEngine {
   }
 
   triggerTransform(): void {
+    this.cancelStartup();
     this.cancelSideScan();
     this.state = 'transform';
     this.transformActive = true;
@@ -1767,8 +1820,64 @@ export class CybertronSceneEngine {
       this.dragPitchOffset *= decay;
     }
 
-    // Multi-phase Cybertronian scale transformation choreography (with ±72° side-profile sweep)
-    if (this.transformActive) {
+    // Startup sequence: Left 3/4 reveal -> overdrive ignition -> mechanical lock to Front View
+    if (this.startupActive) {
+      this.startupTimer += dt;
+      if (!this.startupIgnited && this.startupTimer >= STARTUP_IGNITE_AT) {
+        this.startupIgnited = true;
+        this.spreadSpring.target = this.userSpread * 1.38;
+        this.scaleOpenSpring.target = 0.56;
+        this.scaleFlareSpring.target = 0.64;
+        this.apertureSpring.target = 0.86;
+        this.energySpring.target = 1.72;
+        this.rollSpring.target = -0.14;
+        this.recoilSpring.velocity += 4.2;
+        this.scaleOpenSpring.velocity += 3.0;
+        this.scaleFlareSpring.velocity += 3.4;
+        this.apertureSpring.velocity += 2.8;
+        this.energySpring.velocity += 3.4;
+        this.ratchetRings([0, 1, 2, 3, 4, 5, 6, 7], 30 * DEG);
+        this.spawnScaleWave(0, 1.55, true);
+        this.spawnScaleWave(Math.PI, 1.35, true);
+        this.triggerGlyphCipherWave(0, this.holoGlyphSlots.length);
+        this.spawnShockwave();
+        this.emitSparks(32, 3.46, 0.16);
+      } else if (!this.startupPulsed2 && this.startupTimer >= STARTUP_PULSE_2_AT) {
+        this.startupPulsed2 = true;
+        this.rollSpring.target = 0.1;
+        this.recoilSpring.velocity += 3.2;
+        this.scaleOpenSpring.velocity += 2.4;
+        this.scaleFlareSpring.velocity += 2.8;
+        this.apertureSpring.velocity += 2.0;
+        this.energySpring.velocity += 2.6;
+        this.ratchetRings([1, 2, 3, 4, 5, 6], -28 * DEG);
+        this.spawnScaleWave(Math.PI * 0.5, 1.48, true);
+        this.triggerGlyphCipherWave(Math.floor(this.holoGlyphSlots.length * 0.5), 24);
+        this.spawnShockwave();
+        this.emitSparks(26, 3.44, 0.16);
+      } else if (!this.startupLocking && this.startupTimer >= STARTUP_LOCK_START) {
+        this.startupLocking = true;
+        this.spreadSpring.target = this.userSpread;
+        this.scaleOpenSpring.target = 0;
+        this.scaleFlareSpring.target = 0;
+        this.apertureSpring.target = 0.24;
+        this.energySpring.target = 1.0;
+        this.rollSpring.target = 0;
+        this.recoilSpring.velocity -= 2.8;
+        this.ratchetRings([2, 3, 5, 6], -18 * DEG);
+        this.spawnScaleWave(Math.PI * 1.5, 1.0, false);
+        this.emitSparks(16, 3.42, 0.16);
+      } else if (this.startupTimer >= STARTUP_DURATION) {
+        this.startupActive = false;
+        this.startupIgnited = false;
+        this.startupPulsed2 = false;
+        this.startupLocking = false;
+        this.orbitPhase = 0;
+        this.orbitAmp = 0;
+        this.frontDwellTimer = 0.9;
+        this.nextAutoPulse = 3.2;
+      }
+    } else if (this.transformActive) {
       this.transformTimer += dt;
       if (this.transformTimer > 1.1 && this.transformPhase === 1) {
         this.transformPhase = 2;
@@ -1878,7 +1987,11 @@ export class CybertronSceneEngine {
     let orbitPitch = 0;
 
     if (!this.reducedMotion) {
-      if (this.transformActive) {
+      if (this.startupActive) {
+        const lockT = smoothstep(STARTUP_LOCK_START, STARTUP_DURATION - 0.15, this.startupTimer);
+        orbitYaw = STARTUP_YAW * (1 - lockT);
+        orbitPitch = STARTUP_PITCH * (1 - lockT);
+      } else if (this.transformActive) {
         if (this.transformPhase === 1) {
           const t = smoothstep(0, 0.95, this.transformTimer);
           orbitYaw = SIDE_SCAN_YAW * t;
@@ -1950,7 +2063,7 @@ export class CybertronSceneEngine {
       if (!this.transformActive) {
         this.spreadSpring.target = this.userSpread * (1 + a * 0.12);
       }
-    } else if (!this.transformActive && this.state === 'idle') {
+    } else if (!this.transformActive && !this.startupActive && this.state === 'idle') {
       this.spreadSpring.target = this.userSpread * (1 + this.sideScanBlend * 0.16);
     }
 
@@ -1974,15 +2087,19 @@ export class CybertronSceneEngine {
     // Continuous counter-rotation per coaxial layer
     const motionScale = this.reducedMotion ? 0.18 : 1.0;
     const stateSpeed =
-      this.state === 'thinking'
-        ? 1.75
-        : this.state === 'transform'
-          ? 1.45
-          : this.state === 'speaking'
-            ? 1.22 + this.smoothAudio * 0.85
-            : this.state === 'listening'
-              ? 1.1 + this.smoothAudio * 0.45
-              : 1.0;
+      this.startupActive
+        ? this.startupIgnited && !this.startupLocking
+          ? 2.15
+          : 1.35
+        : this.state === 'thinking'
+          ? 1.75
+          : this.state === 'transform'
+            ? 1.45
+            : this.state === 'speaking'
+              ? 1.22 + this.smoothAudio * 0.85
+              : this.state === 'listening'
+                ? 1.1 + this.smoothAudio * 0.45
+                : 1.0;
 
     const speeds = [0.2, -0.11, 0.085, -0.14, -0.065, 0.21, -0.17, 0.13, -0.24, 0.36];
     for (let i = 0; i < speeds.length; i++) {
@@ -2117,11 +2234,15 @@ export class CybertronSceneEngine {
 
     const activityRate = this.reducedMotion
       ? 0.2
-      : this.state === 'thinking' || this.state === 'transform'
-        ? 3.6
-        : this.state === 'speaking' || this.state === 'listening'
-          ? 1.7 + this.smoothAudio * 2.8
-          : 1.0;
+      : this.startupActive
+        ? this.startupIgnited
+          ? 3.8
+          : 1.8
+        : this.state === 'thinking' || this.state === 'transform'
+          ? 3.6
+          : this.state === 'speaking' || this.state === 'listening'
+            ? 1.7 + this.smoothAudio * 2.8
+            : 1.0;
 
     // Periodic cascading sector cipher wave across 7-11 consecutive Cybertronian symbols
     this.nextGlyphWave -= dt * activityRate;
@@ -2350,17 +2471,23 @@ export class CybertronSceneEngine {
               : 120.4 + Math.sin(this.time * 1.4) * 0.4;
 
     const statusLabel =
-      this.state === 'thinking'
-        ? 'SYNTHESIZING_MATRIX'
-        : this.state === 'listening'
-          ? 'AUDIO_RECEPTOR_LIVE'
-          : this.state === 'speaking'
-            ? 'VOCAL_SYNTHESIS_OUT'
-            : this.state === 'transform'
-              ? 'SCALES_RECONFIGURING'
-              : this.sideScanActive && this.sideScanBlend > 0.45
-                ? 'CALIBRATING_AXIS'
-                : 'WAITING_FOR_PROMPT';
+      this.startupActive
+        ? this.startupLocking
+          ? 'LOCKING_VECTOR'
+          : this.startupIgnited
+            ? 'OVERDRIVE_IGNITION'
+            : 'INITIALIZING_CORE'
+        : this.state === 'thinking'
+          ? 'SYNTHESIZING_MATRIX'
+          : this.state === 'listening'
+            ? 'AUDIO_RECEPTOR_LIVE'
+            : this.state === 'speaking'
+              ? 'VOCAL_SYNTHESIS_OUT'
+              : this.state === 'transform'
+                ? 'SCALES_RECONFIGURING'
+                : this.sideScanActive && this.sideScanBlend > 0.45
+                  ? 'CALIBRATING_AXIS'
+                  : 'WAITING_FOR_PROMPT';
 
     return {
       state: this.state,
