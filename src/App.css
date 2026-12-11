@@ -1,0 +1,323 @@
+:root {
+  color-scheme: dark;
+
+  --bg-void: #030305;
+  --hairline: rgba(202, 214, 236, 0.16);
+  --hairline-strong: rgba(218, 230, 248, 0.34);
+
+  --text-primary: #eef2fa;
+  --text-secondary: rgba(196, 208, 226, 0.72);
+  --text-muted: rgba(148, 160, 180, 0.52);
+
+  --energon-red: #ff2233;
+  --energon-glow: #ff3b4c;
+
+  --font-display: 'Orbitron', 'Rajdhani', system-ui, -apple-system, sans-serif;
+  --font-hud: 'Rajdhani', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-void);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.hud-root {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  user-select: none;
+  background-color: var(--bg-void);
+}
+
+/* Layer 0: Full-bleed WebGL 3D Cybertronian AI Core */
+.orbital-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+  z-index: 0;
+  touch-action: none;
+}
+
+.orbital-canvas:active {
+  cursor: grabbing;
+}
+
+.webgl-fallback {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 14px 22px;
+  background: rgba(12, 14, 20, 0.92);
+  border: 1px solid var(--energon-red);
+  border-radius: 6px;
+  color: var(--text-primary);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  z-index: 10;
+}
+
+/* 3D-Projected Floating Cybertronian Callout Telemetry (bare typography + hairline leaders) */
+.core-callouts-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.core-callouts-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.callout-leader {
+  fill: none;
+  stroke: rgba(204, 216, 238, 0.36);
+  stroke-width: 1;
+}
+
+.callout-node--red {
+  fill: var(--energon-red);
+  filter: drop-shadow(0 0 4px rgba(255, 34, 51, 0.75));
+}
+
+.callout-plate {
+  position: fixed;
+  top: 0;
+  left: 0;
+  padding: 2px 4px;
+  white-space: nowrap;
+  will-change: transform;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.95);
+}
+
+.callout-plate--left {
+  text-align: left;
+}
+
+.callout-heading {
+  font-size: 9.8px;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  color: rgba(226, 236, 250, 0.84);
+  margin-bottom: 2px;
+}
+
+.callout-sub {
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: rgba(176, 190, 214, 0.62);
+  line-height: 1.45;
+}
+
+/* Layer 1: Minimalist Interactive Command Overlay */
+.hud-overlay {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* ---------- Sleek Obsidian Bottom Command Bar ---------- */
+.command-dock {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  width: min(650px, calc(100vw - 36px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.core-tray,
+.cmd-chips {
+  pointer-events: auto;
+  width: 100%;
+  background: rgba(11, 12, 18, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 9px 13px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tray-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.tray-hint {
+  font-size: 9.2px;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+}
+
+.tray-btn {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(196, 210, 232, 0.18);
+  border-radius: 4px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9.2px;
+  letter-spacing: 0.07em;
+  padding: 4px 9px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.tray-btn:hover {
+  border-color: rgba(235, 244, 255, 0.5);
+  color: #ffffff;
+}
+
+.tray-btn.is-active {
+  background: rgba(255, 34, 51, 0.16);
+  border-color: var(--energon-glow);
+  color: #ffffff;
+}
+
+.tray-btn--accent {
+  border-color: rgba(255, 42, 60, 0.45);
+  color: #ffd6da;
+}
+
+.command-bar {
+  position: relative;
+  pointer-events: auto;
+  width: 100%;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 0 16px;
+  background: linear-gradient(180deg, rgba(20, 23, 31, 0.72), rgba(10, 11, 16, 0.88));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--hairline);
+  border-top-color: rgba(220, 232, 252, 0.22);
+  border-radius: 8px;
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.command-bar:focus-within {
+  border-color: rgba(255, 60, 78, 0.52);
+  box-shadow:
+    0 14px 38px rgba(0, 0, 0, 0.78),
+    0 0 18px rgba(255, 34, 51, 0.16);
+}
+
+.command-chevron {
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.command-bar:focus-within .command-chevron {
+  color: var(--energon-glow);
+}
+
+.command-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  user-select: text;
+}
+
+.command-input::placeholder {
+  color: var(--text-muted);
+}
+
+.command-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cmd-pill {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(196, 210, 232, 0.18);
+  border-radius: 4px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9.8px;
+  letter-spacing: 0.06em;
+  padding: 5px 8px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+  white-space: nowrap;
+}
+
+.cmd-pill:hover {
+  border-color: rgba(235, 244, 255, 0.48);
+  color: #ffffff;
+}
+
+.cmd-pill:active {
+  transform: translateY(1px);
+}
+
+.cmd-pill.is-active {
+  background: rgba(255, 34, 51, 0.16);
+  border-color: rgba(255, 58, 76, 0.72);
+  color: #ffffff;
+}
+
+@media (max-width: 720px) {
+  .core-callouts-layer {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tray-btn,
+  .cmd-pill,
+  .command-bar {
+    transition: none;
+  }
+}
