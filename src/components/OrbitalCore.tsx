@@ -210,7 +210,7 @@ export function OrbitalCore({
     engineRef.current?.adjustSpread(delta);
   };
 
-  const azimuthDeg = (telemetry?.azimuthDeg ?? 142.8).toFixed(1);
+  const azimuthDeg = (telemetry?.azimuthDeg ?? 180.0).toFixed(1);
   const statusLabel = telemetry?.statusLabel ?? 'WAITING_FOR_PROMPT';
   const linkLabel =
     linkStatus === 'connected'

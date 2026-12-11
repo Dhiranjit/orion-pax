@@ -27,10 +27,26 @@ import {
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 
-// Resting orientation matching Gemini_Generated_Image (1).png:
-// Foreground (+Z) projects down-left, Background (-Z) projects up-right.
-const REST_YAW = -0.785;
-const REST_PITCH = 0.27;
+// Semantic gimbal orientations:
+// - Default / Listening / Speaking: Front view with subtle ±14° anticlockwise orbit
+// - Side-Profile Cutaway: ±72° (alternating L/R) for periodic idle calibration & /transform
+// - Thinking / Tasks: Left 3/4 (~-40°) high-drive pulse angle (leaves right side clear for HUD cards)
+const REST_YAW = 0;
+const REST_PITCH = 0;
+const IDLE_ORBIT_YAW = 0.24; // ~13.8° horizontal tilt (matches ~15° max with parallax)
+const IDLE_ORBIT_PITCH = 0.19; // ~10.9° vertical tilt (subtle default orbit)
+const SIDE_SCAN_YAW = 1.26; // ~72.2° coaxial side-profile cutaway
+const SIDE_SCAN_DURATION = 7.6; // 2.0s ease-in, 3.4s hold, 2.2s ease-out
+const SIDE_SCAN_INTERVAL_MIN = 44; // seconds between periodic idle side-profile scans
+const SIDE_SCAN_INTERVAL_SPAN = 12;
+const THINK_YAW = -0.7; // ~-40.1° left 3/4 high-drive angle
+const THINK_PITCH = 0.14; // ~+8.0° pitch for dramatic 3D depth
+const FRONT_DWELL_SEC = 1.2; // brief front-view settle on start / reset before orbiting
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
 
 class Spring {
   value: number;
@@ -269,12 +285,24 @@ export class CybertronSceneEngine {
   private transformTimer = 0;
   private transformPhase = 0;
 
-  // Pointer & orbit state
+  // Periodic idle side-profile diagnostic cutaway (±72°, alternating R/L)
+  private sideScanActive = false;
+  private sideScanTimer = 0;
+  private sideScanBlend = 0;
+  private sideScanDir = 1;
+  private sideScanPulsed = false;
+  private nextSideScan = SIDE_SCAN_INTERVAL_MIN;
+  private thinkBeat = 0;
+
+  // Pointer, orbital sweep & drag state
   private pointerNormX = 0;
   private pointerNormY = 0;
   private isDragging = false;
   private dragYawOffset = 0;
   private dragPitchOffset = 0;
+  private orbitPhase = 0;
+  private orbitAmp = 0;
+  private frontDwellTimer = FRONT_DWELL_SEC;
   private userSpread = 1.0;
 
   // Spring physics (weighty, deliberate Cybertronian mechanical inertia)
@@ -341,6 +369,7 @@ export class CybertronSceneEngine {
   private readonly scratchObj = new THREE.Object3D();
   private readonly scratchVecBR = new THREE.Vector3();
   private readonly anchorLocalBR = new THREE.Vector3(3.15, -2.45, 0.2);
+  private readonly anchorSideBR = new THREE.Vector3(3.45, -2.55, 0);
 
   private callbacks: CybertronSceneCallbacks;
 
@@ -1505,35 +1534,58 @@ export class CybertronSceneEngine {
     this.bloomPass.setSize(this.width, this.height);
   }
 
+  private cancelSideScan(): void {
+    this.sideScanActive = false;
+    this.sideScanTimer = 0;
+    this.sideScanBlend = 0;
+    this.sideScanPulsed = false;
+    this.nextSideScan = SIDE_SCAN_INTERVAL_MIN + Math.random() * SIDE_SCAN_INTERVAL_SPAN;
+  }
+
   setState(next: CoreState): void {
     if (next === 'transform') {
       this.triggerTransform();
       return;
     }
     if (this.state === next && !this.transformActive) return;
+    this.cancelSideScan();
     this.transformActive = false;
     this.state = next;
 
     if (next === 'thinking') {
-      this.scaleOpenSpring.target = 0.36;
-      this.scaleFlareSpring.target = 0.42;
-      this.apertureSpring.target = 0.68;
-      this.energySpring.target = 1.42;
-      this.ratchetRings([2, 3, 4, 5, 6], 22 * DEG);
-      this.spawnScaleWave(Math.random() * TAU, 1.15, true);
-      this.emitSparks(14, 3.4, 0.14);
+      this.thinkBeat = 0;
+      this.nextAutoPulse = 0.65;
+      this.spreadSpring.target = this.userSpread * 1.24;
+      this.scaleOpenSpring.target = 0.44;
+      this.scaleFlareSpring.target = 0.52;
+      this.apertureSpring.target = 0.78;
+      this.energySpring.target = 1.56;
+      // High-drive entry kick matching tap pulse energy
+      this.recoilSpring.velocity += 3.8;
+      this.scaleOpenSpring.velocity += 2.8;
+      this.scaleFlareSpring.velocity += 3.2;
+      this.apertureSpring.velocity += 2.6;
+      this.energySpring.velocity += 3.2;
+      this.ratchetRings([1, 2, 3, 4, 5, 6], 26 * DEG);
+      this.spawnScaleWave(Math.random() * TAU, 1.45, true);
+      this.triggerGlyphCipherWave(Math.floor(Math.random() * this.holoGlyphSlots.length), 16);
+      this.spawnShockwave();
+      this.emitSparks(20, 3.42, 0.16);
     } else if (next === 'listening') {
+      this.spreadSpring.target = this.userSpread;
       this.scaleOpenSpring.target = 0.14;
       this.scaleFlareSpring.target = 0.18;
       this.apertureSpring.target = 0.78;
       this.energySpring.target = 1.28;
       this.ratchetRings([5, 6], 14 * DEG);
     } else if (next === 'speaking') {
+      this.spreadSpring.target = this.userSpread;
       this.scaleOpenSpring.target = 0.18;
       this.scaleFlareSpring.target = 0.22;
       this.apertureSpring.target = 0.56;
       this.energySpring.target = 1.4;
     } else {
+      this.spreadSpring.target = this.userSpread;
       this.scaleOpenSpring.target = 0;
       this.scaleFlareSpring.target = 0;
       this.apertureSpring.target = 0.24;
@@ -1551,12 +1603,13 @@ export class CybertronSceneEngine {
   }
 
   startDrag(): void {
+    this.cancelSideScan();
     this.isDragging = true;
   }
 
   dragBy(dx: number, dy: number): void {
     if (!this.isDragging) return;
-    this.dragYawOffset = Math.max(-1.25, Math.min(1.25, this.dragYawOffset + dx * 0.0048));
+    this.dragYawOffset = Math.max(-1.35, Math.min(1.35, this.dragYawOffset + dx * 0.0048));
     this.dragPitchOffset = Math.max(-0.95, Math.min(0.95, this.dragPitchOffset + dy * 0.0048));
   }
 
@@ -1572,8 +1625,12 @@ export class CybertronSceneEngine {
   }
 
   resetView(): void {
+    this.cancelSideScan();
     this.dragYawOffset = 0;
     this.dragPitchOffset = 0;
+    this.orbitPhase = 0;
+    this.orbitAmp = 0;
+    this.frontDwellTimer = FRONT_DWELL_SEC;
     this.userSpread = 1.0;
     this.spreadSpring.target = 1.0;
     this.rollSpring.target = 0;
@@ -1583,6 +1640,7 @@ export class CybertronSceneEngine {
    * Sends twin counter-travelling overlapping-scale cascade waves around the Cybertronian rim.
    */
   triggerRipple(): void {
+    this.cancelSideScan();
     const startAngle = Math.random() * TAU;
     this.spawnScaleWave(startAngle, 1.35, true);
     this.spawnScaleWave(startAngle + Math.PI, 1.05, false);
@@ -1593,6 +1651,7 @@ export class CybertronSceneEngine {
   }
 
   triggerPulse(): void {
+    this.cancelSideScan();
     this.recoilSpring.velocity += 4.2;
     this.scaleOpenSpring.velocity += 3.2;
     this.scaleFlareSpring.velocity += 3.6;
@@ -1607,6 +1666,7 @@ export class CybertronSceneEngine {
   }
 
   triggerTransform(): void {
+    this.cancelSideScan();
     this.state = 'transform';
     this.transformActive = true;
     this.transformTimer = 0;
@@ -1707,19 +1767,19 @@ export class CybertronSceneEngine {
       this.dragPitchOffset *= decay;
     }
 
-    // Multi-phase Cybertronian scale transformation choreography
+    // Multi-phase Cybertronian scale transformation choreography (with ±72° side-profile sweep)
     if (this.transformActive) {
       this.transformTimer += dt;
-      if (this.transformTimer > 0.95 && this.transformPhase === 1) {
+      if (this.transformTimer > 1.1 && this.transformPhase === 1) {
         this.transformPhase = 2;
-        this.rollSpring.target = -0.3;
-        this.scaleOpenSpring.target = 0.54;
+        this.rollSpring.target = -0.22;
+        this.scaleOpenSpring.target = 0.58;
         this.ratchetRings([1, 2, 3, 4, 5, 6], -52 * DEG);
         this.spawnScaleWave(Math.PI * 0.5, 1.55, true);
         this.emitSparks(32, 3.42, 0.22);
-      } else if (this.transformTimer > 1.95 && this.transformPhase === 2) {
+      } else if (this.transformTimer > 2.25 && this.transformPhase === 2) {
         this.transformPhase = 3;
-        // Phase 3: Silky mechanical re-shingling lock back into sleek Cybertronian ring
+        // Phase 3: Silky mechanical re-shingling lock straight back into front view
         this.spreadSpring.target = this.userSpread;
         this.scaleOpenSpring.target = 0;
         this.scaleFlareSpring.target = 0;
@@ -1730,9 +1790,12 @@ export class CybertronSceneEngine {
         this.spawnScaleWave(Math.PI * 1.5, 1.15, false);
         this.spawnShockwave();
         this.emitSparks(34, 3.48, 0.16);
-      } else if (this.transformTimer > 3.05) {
+      } else if (this.transformTimer > 3.3) {
         this.transformActive = false;
         this.transformPhase = 0;
+        this.orbitPhase = 0;
+        this.orbitAmp = 0;
+        this.frontDwellTimer = FRONT_DWELL_SEC;
         this.state = 'idle';
         this.energySpring.target = 1.0;
         this.callbacks.onTransformComplete?.();
@@ -1758,24 +1821,126 @@ export class CybertronSceneEngine {
         }
         this.callbacks.onServoTick?.();
       }
+
+      // Rare periodic side-profile self-diagnostic cutaway (±72°, alternating right / left)
+      if (!this.reducedMotion && !this.isDragging) {
+        if (!this.sideScanActive) {
+          this.nextSideScan -= dt;
+          if (this.nextSideScan <= 0) {
+            this.sideScanActive = true;
+            this.sideScanTimer = 0;
+            this.sideScanBlend = 0;
+            this.sideScanPulsed = false;
+          }
+        } else {
+          this.sideScanTimer += dt;
+          if (!this.sideScanPulsed && this.sideScanTimer >= 1.9) {
+            this.sideScanPulsed = true;
+            this.spawnScaleWave(Math.random() * TAU, 1.15, true);
+            this.ratchetRings([1, 2, 3, 5, 6, 7], 18 * DEG);
+            this.triggerGlyphCipherWave(Math.floor(Math.random() * this.holoGlyphSlots.length), 14);
+            this.emitSparks(12, 3.4, 0.16);
+            this.callbacks.onServoTick?.();
+          }
+          if (this.sideScanTimer >= SIDE_SCAN_DURATION) {
+            this.sideScanDir *= -1;
+            this.cancelSideScan();
+          }
+        }
+      }
     } else if (this.state === 'thinking') {
+      // Rhythmic high-drive pulse beats (tap-pulse intensity while executing tasks / reasoning)
       this.nextAutoPulse -= dt;
       if (this.nextAutoPulse <= 0) {
-        this.nextAutoPulse = 0.54;
-        this.spawnScaleWave(this.time * 2.4, 1.2, true);
-        this.ratchetRings([2, 3, 4, 5, 6], 18 * DEG);
-        this.emitSparks(6, 3.4, 0.16);
+        this.nextAutoPulse = 0.72;
+        this.thinkBeat++;
+        this.recoilSpring.velocity += 2.8;
+        this.scaleOpenSpring.velocity += 2.1;
+        this.scaleFlareSpring.velocity += 2.4;
+        this.apertureSpring.velocity += 1.8;
+        this.energySpring.velocity += 2.4;
+        this.spawnScaleWave(this.time * 2.4, 1.38, true);
+        this.ratchetRings([1, 2, 3, 4, 5, 6], 24 * DEG);
+        this.triggerGlyphCipherWave(Math.floor(Math.random() * this.holoGlyphSlots.length), 14);
+        this.emitSparks(14, 3.42, 0.16);
+        if (this.thinkBeat % 2 === 0) {
+          this.spawnShockwave();
+        }
       }
     }
 
-    // Smooth gimbal orientation targets
-    const parallax = this.reducedMotion ? 0.04 : 0.17;
-    const breathY = this.reducedMotion ? 0 : Math.sin(this.time * 0.42) * 0.03;
-    const breathX = this.reducedMotion ? 0 : Math.cos(this.time * 0.35) * 0.02;
-    this.yawSpring.target = REST_YAW + this.pointerNormX * parallax + this.dragYawOffset + breathY;
-    this.pitchSpring.target = REST_PITCH + this.pointerNormY * parallax + this.dragPitchOffset + breathX;
+    // Semantic gimbal orientation:
+    // 1) Transform: sweeps through +72° -> -72° side-profile cutaway -> locks back to front
+    // 2) Thinking: locks to Left 3/4 (~-40°) high-drive angle with tight active micro-orbit
+    // 3) Idle / Listening / Speaking: subtle ±14° anticlockwise orbit (+ periodic ±72° cutaway in idle)
+    const parallax = this.reducedMotion ? 0.02 : 0.055;
+    let orbitYaw = 0;
+    let orbitPitch = 0;
 
-    // Audio-reactive modulation for voice listening / speaking
+    if (!this.reducedMotion) {
+      if (this.transformActive) {
+        if (this.transformPhase === 1) {
+          const t = smoothstep(0, 0.95, this.transformTimer);
+          orbitYaw = SIDE_SCAN_YAW * t;
+          orbitPitch = 0;
+        } else if (this.transformPhase === 2) {
+          const t = smoothstep(1.1, 2.05, this.transformTimer);
+          orbitYaw = SIDE_SCAN_YAW * (1 - 2 * t);
+          orbitPitch = 0;
+        } else {
+          const t = smoothstep(2.25, 3.15, this.transformTimer);
+          orbitYaw = -SIDE_SCAN_YAW * (1 - t);
+          orbitPitch = 0;
+        }
+      } else if (this.state === 'thinking') {
+        if (!this.isDragging) {
+          this.orbitPhase = (this.orbitPhase + dt * 1.15) % TAU;
+        }
+        orbitYaw = THINK_YAW + Math.cos(this.orbitPhase) * 0.075;
+        orbitPitch = THINK_PITCH - Math.sin(this.orbitPhase) * 0.055;
+      } else {
+        if (this.frontDwellTimer > 0) {
+          this.frontDwellTimer = Math.max(0, this.frontDwellTimer - dt);
+        }
+
+        const targetAmp =
+          this.frontDwellTimer > 0
+            ? 0
+            : this.state === 'speaking' || this.state === 'listening'
+              ? 0.35
+              : 1.0;
+        const orbitSpeed =
+          this.state === 'speaking' || this.state === 'listening' ? 0.48 : 0.42;
+
+        this.orbitAmp += (targetAmp - this.orbitAmp) * Math.min(1, dt * 1.6);
+        if (!this.isDragging && this.frontDwellTimer <= 0) {
+          this.orbitPhase = (this.orbitPhase + dt * orbitSpeed) % TAU;
+        }
+
+        // Anticlockwise on screen: +yaw -> right, -pitch -> up, -yaw -> left, +pitch -> down
+        const baseYaw = Math.cos(this.orbitPhase) * IDLE_ORBIT_YAW * this.orbitAmp;
+        const basePitch = -Math.sin(this.orbitPhase) * IDLE_ORBIT_PITCH * this.orbitAmp;
+
+        if (this.sideScanActive) {
+          const inBlend = smoothstep(0, 2.0, this.sideScanTimer);
+          const outBlend = 1 - smoothstep(SIDE_SCAN_DURATION - 2.2, SIDE_SCAN_DURATION, this.sideScanTimer);
+          const blend = Math.min(inBlend, outBlend);
+          this.sideScanBlend = blend;
+          const microDrift = Math.sin(this.sideScanTimer * 0.9) * 0.028;
+          orbitYaw = baseYaw * (1 - blend) + (this.sideScanDir * SIDE_SCAN_YAW + microDrift) * blend;
+          orbitPitch = basePitch * (1 - blend);
+        } else {
+          this.sideScanBlend = 0;
+          orbitYaw = baseYaw;
+          orbitPitch = basePitch;
+        }
+      }
+    }
+
+    this.yawSpring.target = REST_YAW + orbitYaw + this.pointerNormX * parallax + this.dragYawOffset;
+    this.pitchSpring.target = REST_PITCH + orbitPitch + this.pointerNormY * parallax + this.dragPitchOffset;
+
+    // Audio-reactive & state-driven axial spread modulation
     if (this.state === 'listening' || this.state === 'speaking') {
       const a = this.smoothAudio;
       this.energySpring.target = 1.15 + a * 0.88;
@@ -1786,7 +1951,7 @@ export class CybertronSceneEngine {
         this.spreadSpring.target = this.userSpread * (1 + a * 0.12);
       }
     } else if (!this.transformActive && this.state === 'idle') {
-      this.spreadSpring.target = this.userSpread;
+      this.spreadSpring.target = this.userSpread * (1 + this.sideScanBlend * 0.16);
     }
 
     // Advance springs
@@ -2157,6 +2322,11 @@ export class CybertronSceneEngine {
     this.yawGroup.updateWorldMatrix(true, false);
 
     this.scratchVecBR.copy(this.anchorLocalBR).applyMatrix4(this.yawGroup.matrixWorld);
+    // Keep callout outside the coaxial ring stack at steep ±72° side-profile angles
+    const sideFactor = Math.abs(Math.sin(this.yawSpring.value));
+    if (sideFactor > 0.05) {
+      this.scratchVecBR.lerp(this.anchorSideBR, sideFactor * sideFactor);
+    }
     this.scratchVecBR.project(this.camera);
 
     return {
@@ -2166,8 +2336,8 @@ export class CybertronSceneEngine {
   }
 
   getTelemetry(): CoreTelemetry {
-    const tiltDeg = 54.2 + (this.pitchSpring.value - REST_PITCH) * 44;
-    const azimuthDeg = 142.8 + (this.yawSpring.value - REST_YAW) * 58;
+    const tiltDeg = (this.pitchSpring.value - REST_PITCH) / DEG;
+    const azimuthDeg = 180.0 + (this.yawSpring.value - REST_YAW) / DEG;
     const resonanceHz =
       this.state === 'thinking'
         ? 148.6
@@ -2188,7 +2358,9 @@ export class CybertronSceneEngine {
             ? 'VOCAL_SYNTHESIS_OUT'
             : this.state === 'transform'
               ? 'SCALES_RECONFIGURING'
-              : 'WAITING_FOR_PROMPT';
+              : this.sideScanActive && this.sideScanBlend > 0.45
+                ? 'CALIBRATING_AXIS'
+                : 'WAITING_FOR_PROMPT';
 
     return {
       state: this.state,

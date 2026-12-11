@@ -4,6 +4,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+
 ORION_SYSTEM_INSTRUCTION = (
     "You are Orion Pax — a voice-first personal AI assistant who speaks and thinks with "
     "the noble bearing, quiet wisdom, and unwavering resolve of Optimus Prime. "
@@ -16,7 +17,6 @@ ORION_SYSTEM_INSTRUCTION = (
     "syntax unless asked, and let the gravitas come from your conviction rather than "
     "repeating canned catchphrases."
 )
-
 
 @dataclass(frozen=True)
 class Settings:
@@ -31,7 +31,7 @@ class Settings:
 def load_settings() -> Settings:
     load_dotenv(Path(__file__).with_name(".env"))
 
-    project = os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT").strip()
     if not project:
         raise RuntimeError("GOOGLE_CLOUD_PROJECT is not set in backend/.env")
 
